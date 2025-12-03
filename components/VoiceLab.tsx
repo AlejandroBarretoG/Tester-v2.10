@@ -14,8 +14,10 @@ export const VoiceLab: React.FC = () => {
   // --- STATE: SPEECH (STT) & INPUT ---
   const [isListening, setIsListening] = useState(false);
   const [inputText, setInputText] = useState(''); // Combined buffer for STT and Keyboard
-  const [recognition, setRecognition] = useState<any>(null);
   const [sttError, setSttError] = useState<string | null>(null);
+  
+  // Ref for recognition instance to handle lazy init
+  const recognitionRef = useRef<any>(null);
 
   // --- STATE: VOICE (TTS) ---
   const [textToRead, setTextToRead] = useState("Hola, soy una prueba de voz del sistema.");
@@ -42,62 +44,7 @@ export const VoiceLab: React.FC = () => {
     const storedKey = localStorage.getItem('gemini_api_key');
     if (storedKey) setApiKey(storedKey);
 
-    // 2. Setup STT
-    try {
-      if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
-        const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-        if (SpeechRecognition) {
-          try {
-            const recog = new SpeechRecognition();
-            recog.continuous = true;
-            recog.interimResults = true;
-            recog.lang = 'es-ES';
-
-            recog.onresult = (event: any) => {
-              let final = '';
-              // let interim = ''; // Optional: Use for live preview
-              for (let i = event.resultIndex; i < event.results.length; ++i) {
-                if (event.results[i].isFinal) {
-                  final += event.results[i][0].transcript;
-                }
-              }
-              if (final) {
-                // Append to input buffer (smart spacing)
-                setInputText(prev => {
-                  const separator = prev.length > 0 && !prev.endsWith(' ') ? ' ' : '';
-                  return prev + separator + final;
-                });
-              }
-            };
-
-            recog.onerror = (event: any) => {
-              console.error("STT Error:", event.error);
-              if (event.error === 'not-allowed') setSttError("Permiso de micrófono denegado.");
-              else setSttError(`Error STT: ${event.error}`);
-              setIsListening(false);
-            };
-
-            recog.onend = () => {
-              if (isListening) setIsListening(false);
-            };
-
-            setRecognition(recog);
-          } catch (err) {
-            console.error("Error creating SpeechRecognition instance:", err);
-            setSttError("Error: No se pudo instanciar el reconocimiento de voz.");
-          }
-        } else {
-           setSttError("API SpeechRecognition no disponible.");
-        }
-      } else {
-        setSttError("Navegador no soporta STT Nativo.");
-      }
-    } catch (e) {
-      console.error("STT Setup Error:", e);
-      setSttError("Error general en STT.");
-    }
-
-    // 3. Setup TTS (Smart Loading)
+    // 2. Setup TTS (Smart Loading)
     const loadVoices = () => {
       const voices = window.speechSynthesis.getVoices();
       
@@ -131,8 +78,8 @@ export const VoiceLab: React.FC = () => {
     loadVoices();
 
     return () => {
-      if (recognition) {
-        try { recognition.stop(); } catch(e) {}
+      if (recognitionRef.current) {
+        try { recognitionRef.current.stop(); } catch(e) {}
       }
       window.speechSynthesis.cancel();
     };
@@ -148,19 +95,76 @@ export const VoiceLab: React.FC = () => {
 
   // --- HANDLERS ---
 
+  const getRecognition = () => {
+    if (recognitionRef.current) return recognitionRef.current;
+
+    try {
+      if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
+        const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+        if (SpeechRecognition) {
+            const recog = new SpeechRecognition();
+            recog.continuous = true;
+            recog.interimResults = true;
+            recog.lang = 'es-ES';
+
+            recog.onresult = (event: any) => {
+              let final = '';
+              for (let i = event.resultIndex; i < event.results.length; ++i) {
+                if (event.results[i].isFinal) {
+                  final += event.results[i][0].transcript;
+                }
+              }
+              if (final) {
+                // Append to input buffer (smart spacing)
+                setInputText(prev => {
+                  const separator = prev.length > 0 && !prev.endsWith(' ') ? ' ' : '';
+                  return prev + separator + final;
+                });
+              }
+            };
+
+            recog.onerror = (event: any) => {
+              console.error("STT Error:", event.error);
+              if (event.error === 'not-allowed') setSttError("Permiso de micrófono denegado.");
+              else if (event.error === 'no-speech') { /* ignore */ }
+              else setSttError(`Error STT: ${event.error}`);
+              
+              if (event.error !== 'no-speech') setIsListening(false);
+            };
+
+            recog.onend = () => {
+              setIsListening(false);
+            };
+
+            recognitionRef.current = recog;
+            return recog;
+        }
+      } else {
+        setSttError("Navegador no soporta STT Nativo.");
+      }
+    } catch (err) {
+      console.error("Error creating SpeechRecognition instance:", err);
+      setSttError("Error al iniciar reconocimiento de voz.");
+    }
+    return null;
+  };
+
   const toggleListening = () => {
-    if (!recognition) return;
+    const recog = getRecognition();
+    if (!recog) return;
+
     if (isListening) {
-      try { recognition.stop(); } catch(e) { console.error(e); }
+      try { recog.stop(); } catch(e) { console.error(e); }
       setIsListening(false);
     } else {
       setSttError(null);
       try {
-        recognition.start();
+        recog.start();
         setIsListening(true);
       } catch (e) {
         console.error("Mic Start Error:", e);
-        setSttError("Error iniciando mic.");
+        // Sometimes start() fails if already started, just ignore or reset
+        setIsListening(true); 
       }
     }
   };
@@ -185,12 +189,10 @@ export const VoiceLab: React.FC = () => {
       
       utterance.onerror = (event: any) => {
         // 'interrupted' and 'canceled' are expected when we stop speaking or speak new text.
-        // We check event.error string to identify the cause.
         if (event.error === 'interrupted' || event.error === 'canceled') {
           setIsSpeaking(false);
           return;
         }
-        
         console.error("TTS Error:", event.error);
         setIsSpeaking(false);
       }
@@ -224,8 +226,8 @@ export const VoiceLab: React.FC = () => {
     setIsThinking(true);
 
     // Stop listening temporarily (optional, avoids feedback loop)
-    if (isListening && recognition) {
-      try { recognition.stop(); } catch(e) {}
+    if (isListening && recognitionRef.current) {
+      try { recognitionRef.current.stop(); } catch(e) {}
       setIsListening(false);
     }
 

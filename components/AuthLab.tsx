@@ -10,6 +10,7 @@ interface AuthLabProps {
 type AuthMode = 'link' | 'login' | 'reset';
 
 export const AuthLab: React.FC<AuthLabProps> = ({ authInstance }) => {
+  // Seguridad: Validar que authInstance no sea null antes de acceder
   const [user, setUser] = useState<any>(authInstance?.currentUser || null);
   
   // Logic Hook
@@ -20,39 +21,37 @@ export const AuthLab: React.FC<AuthLabProps> = ({ authInstance }) => {
   const [password, setPassword] = useState('');
   
   // UI State
-  const [mode, setMode] = useState<AuthMode>('login'); // Default mode
+  const [mode, setMode] = useState<AuthMode>('login');
   const [showConflictModal, setShowConflictModal] = useState(false);
 
   useEffect(() => {
-    if (authInstance) {
+    // CORRECCIÓN PRINCIPAL: Validar que authInstance y onAuthStateChanged existan
+    if (authInstance && typeof authInstance.onAuthStateChanged === 'function') {
       const unsubscribe = authInstance.onAuthStateChanged((u: any) => {
         setUser(u);
-        // Smart Mode Switching based on User State
         if (u) {
           if (u.isAnonymous) {
             setMode('link');
           } else {
-            // User is verified, usually we don't show forms, but logic is handled in render
             setMode('link'); 
           }
         } else {
           setMode('login');
         }
-        // Reset form state on user change
         clearState();
         setEmail('');
         setPassword('');
       });
       return () => unsubscribe();
+    } else {
+      console.warn("AuthLab: authInstance no soporta onAuthStateChanged o es nula.");
     }
   }, [authInstance]);
 
-  // Limpiar inputs al cambiar de modo manual
   const switchMode = (newMode: AuthMode) => {
     setMode(newMode);
     clearState();
-    setPassword(''); // Security: Clear password
-    // Keep email if switching between login/reset/link as convenience
+    setPassword('');
   };
 
   const onLogin = async () => {
@@ -71,22 +70,27 @@ export const AuthLab: React.FC<AuthLabProps> = ({ authInstance }) => {
     if (success) setPassword('');
   };
 
-  if (!authInstance) {
+  // Validación robusta para mostrar estado inactivo
+  const isInstanceValid = authInstance && typeof authInstance.onAuthStateChanged === 'function';
+
+  if (!isInstanceValid) {
     return (
-      <div className="flex flex-col items-center justify-center p-12 text-center bg-white rounded-xl border border-slate-200 border-dashed">
+      <div className="flex flex-col items-center justify-center p-12 text-center bg-white rounded-xl border border-slate-200 border-dashed animate-in fade-in">
         <div className="bg-slate-50 p-4 rounded-full mb-4">
           <Shield className="w-8 h-8 text-slate-400" />
         </div>
         <h3 className="text-lg font-semibold text-slate-800">Laboratorio de Autenticación Inactivo</h3>
         <p className="text-slate-500 max-w-md mt-2 mb-6">
-          Para usar este laboratorio, primero debes ejecutar el <strong>Diagnóstico de Firebase</strong> con éxito para establecer una conexión real.
+          Para usar este laboratorio, primero debes ejecutar el <strong>Diagnóstico de Firebase</strong> y obtener una conexión REAL exitosa.
         </p>
+        <div className="text-xs text-orange-600 bg-orange-50 p-2 rounded border border-orange-100">
+           Estado actual: {authInstance ? "Instancia Detectada (Posible Mock)" : "Sin Instancia (Null)"}
+        </div>
       </div>
     );
   }
 
   // --- RENDER HELPERS ---
-
   const renderUserInfo = () => (
     <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden mb-6">
       <div className="bg-slate-50 px-6 py-4 border-b border-slate-100 flex justify-between items-center">
@@ -146,12 +150,10 @@ export const AuthLab: React.FC<AuthLabProps> = ({ authInstance }) => {
     </div>
   );
 
-  // --- MAIN RENDER ---
-
   // SCENARIO 1: USER IS PERMANENT/VERIFIED
   if (user && !user.isAnonymous) {
     return (
-      <div className="space-y-6">
+      <div className="space-y-6 animate-in fade-in">
         {renderUserInfo()}
         <div className="bg-green-50 border border-green-200 rounded-xl p-8 text-center">
           <div className="w-16 h-16 bg-green-100 text-green-600 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -159,14 +161,14 @@ export const AuthLab: React.FC<AuthLabProps> = ({ authInstance }) => {
           </div>
           <h3 className="text-xl font-bold text-green-800">¡Cuenta Segura!</h3>
           <p className="text-green-700 mt-2 max-w-lg mx-auto">
-            Estás autenticado como <strong>{user.email}</strong>. Tu cuenta es permanente y puedes iniciar sesión en cualquier dispositivo.
+            Estás autenticado como <strong>{user.email}</strong>. Tu cuenta es permanente.
           </p>
           <div className="mt-6 flex justify-center">
              <button 
                onClick={logout}
                className="bg-white text-green-700 border border-green-200 px-4 py-2 rounded-lg font-medium shadow-sm hover:bg-green-50 transition-colors flex items-center gap-2"
              >
-               <LogOut size={16} /> Salir y Probar otra Cuenta
+               <LogOut size={16} /> Salir
              </button>
           </div>
         </div>
@@ -176,7 +178,7 @@ export const AuthLab: React.FC<AuthLabProps> = ({ authInstance }) => {
 
   // SCENARIO 2 & 3: ANONYMOUS OR LOGGED OUT
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-in fade-in">
       {renderUserInfo()}
 
       <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
@@ -205,7 +207,6 @@ export const AuthLab: React.FC<AuthLabProps> = ({ authInstance }) => {
         {/* FORMS CONTENT */}
         <div className="p-6">
           {mode === 'reset' ? (
-             // --- RESET PASSWORD FORM ---
              <div className="max-w-md mx-auto animate-in fade-in slide-in-from-right-4">
                <button 
                  onClick={() => switchMode('login')}
@@ -243,7 +244,6 @@ export const AuthLab: React.FC<AuthLabProps> = ({ authInstance }) => {
              </div>
 
           ) : mode === 'login' ? (
-            // --- LOGIN FORM ---
             <div className="max-w-md mx-auto animate-in fade-in">
               <h3 className="text-lg font-bold text-slate-900 mb-2 flex items-center gap-2">
                 <LogIn className="text-blue-500" size={20} /> Iniciar Sesión
@@ -280,7 +280,7 @@ export const AuthLab: React.FC<AuthLabProps> = ({ authInstance }) => {
                     </button>
                   </div>
                   <div className="relative">
-                    <Lock className="absolute left-3 top-3 text-slate-400" size={18} />
+                    <LockIcon />
                     <input 
                       type="password" 
                       value={password}
@@ -303,7 +303,6 @@ export const AuthLab: React.FC<AuthLabProps> = ({ authInstance }) => {
             </div>
 
           ) : (
-            // --- LINK FORM (Default for Anonymous) ---
             <div className="max-w-md mx-auto animate-in fade-in">
               <h3 className="text-lg font-bold text-slate-900 mb-2 flex items-center gap-2">
                 <LinkIcon className="text-orange-500" size={20} /> Convertir a Permanente
@@ -330,7 +329,7 @@ export const AuthLab: React.FC<AuthLabProps> = ({ authInstance }) => {
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-slate-500 uppercase">Contraseña Nueva</label>
                   <div className="relative">
-                    <Lock className="absolute left-3 top-3 text-slate-400" size={18} />
+                    <LockIcon />
                     <input 
                       type="password" 
                       value={password}
@@ -353,7 +352,7 @@ export const AuthLab: React.FC<AuthLabProps> = ({ authInstance }) => {
             </div>
           )}
 
-          {/* SHARED FEEDBACK AREA */}
+          {/* FEEDBACK & MODAL */}
           {message && status !== 'loading' && !showConflictModal && (
             <div className={`mt-6 p-4 rounded-lg flex flex-col gap-1 text-sm animate-in slide-in-from-bottom-2 ${
               status === 'error' ? 'bg-red-50 text-red-700 border border-red-100' : 'bg-green-100 text-green-800 border border-green-200'
@@ -363,7 +362,6 @@ export const AuthLab: React.FC<AuthLabProps> = ({ authInstance }) => {
                 <span>{message}</span>
               </div>
               
-              {/* Detailed Instruction for Config Errors */}
               {errorDetail && (
                 <div className="ml-6 mt-1 text-xs bg-white/50 p-2 rounded border border-red-200/50">
                   <p className="mb-2 font-semibold flex items-center gap-1">
@@ -385,7 +383,6 @@ export const AuthLab: React.FC<AuthLabProps> = ({ authInstance }) => {
         </div>
       </div>
 
-      {/* CONFLICT MODAL (Only used when LINKING fails) */}
       {showConflictModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden">
@@ -410,7 +407,6 @@ export const AuthLab: React.FC<AuthLabProps> = ({ authInstance }) => {
                   onClick={() => {
                     setShowConflictModal(false);
                     switchMode('login');
-                    // Email is already set, user just types password in login form
                   }}
                   className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors"
                 >
@@ -432,3 +428,16 @@ export const AuthLab: React.FC<AuthLabProps> = ({ authInstance }) => {
     </div>
   );
 };
+
+// Helper icon component
+const LockIcon = () => (
+  <svg 
+    xmlns="http://www.w3.org/2000/svg" 
+    width="18" height="18" viewBox="0 0 24 24" 
+    fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+    className="absolute left-3 top-3 text-slate-400"
+  >
+    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+    <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+  </svg>
+);
